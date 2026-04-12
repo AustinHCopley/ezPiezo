@@ -1,4 +1,4 @@
-# ezPiezo
+# String Theory
 
 ## Introduction
 
