@@ -66,3 +66,69 @@ def root_name(idx: int) -> str:
 
 def quality_name(idx: int) -> str:
     return QUALITIES[idx]
+
+
+NO_CHORD = -1
+
+# Harte shorthand → our quality vocabulary.  Unknown shorthands fall back to the
+# closest triad based on whether the shorthand contains ":min", ":dim", etc.
+_HARTE_QUALITY_MAP: dict[str, str] = {
+    "maj": "maj",
+    "": "maj",
+    "min": "min",
+    "maj7": "maj7",
+    "min7": "min7",
+    "7": "dom7",
+    "dim": "dim",
+    "dim7": "dim",
+    "hdim7": "dim",
+    "aug": "aug",
+    "sus2": "sus2",
+    "sus4": "sus4",
+    "maj6": "maj",
+    "min6": "min",
+    "maj9": "maj7",
+    "min9": "min7",
+    "9": "dom7",
+}
+
+
+def parse_harte_chord(symbol: str) -> tuple[int, int]:
+    """Parse a Harte chord symbol into (root_idx, quality_idx).
+
+    Returns (NO_CHORD, NO_CHORD) for 'N' (no-chord) or 'X' (unknown).
+    Ignores added-tone parentheticals and slash-bass (e.g. 'G:7(9)/3' → G dom7).
+
+    >>> parse_harte_chord("A:maj")
+    (9, 0)
+    >>> parse_harte_chord("C#:min7")
+    (1, 3)
+    >>> parse_harte_chord("N")
+    (-1, -1)
+    """
+    s = symbol.strip()
+    if s in ("N", "X", ""):
+        return NO_CHORD, NO_CHORD
+
+    s = s.split("/", 1)[0]
+    s = s.split("(", 1)[0]
+
+    if ":" in s:
+        root_str, quality_str = s.split(":", 1)
+    else:
+        root_str, quality_str = s, ""
+
+    root_str = ROOT_ALIASES.get(root_str, root_str)
+    if root_str not in ROOT_TO_IDX:
+        return NO_CHORD, NO_CHORD
+
+    quality_name_ = _HARTE_QUALITY_MAP.get(quality_str)
+    if quality_name_ is None:
+        return NO_CHORD, NO_CHORD
+
+    return ROOT_TO_IDX[root_str], QUALITY_TO_IDX[quality_name_]
+
+
+def midi_to_pitch_class(midi: int) -> int:
+    """Convert a MIDI note number to our pitch-class index (0=C, 1=Db, ...)."""
+    return int(midi) % 12

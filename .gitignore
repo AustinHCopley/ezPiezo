@@ -161,5 +161,6 @@ cython_debug/
 #.idea/
 data/raw/*.png
 data/.cache/
+data/GuitarSet/
 saved_models/
 checkpoints/

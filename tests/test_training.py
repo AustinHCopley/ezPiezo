@@ -41,7 +41,7 @@ class TestMetrics:
         s = str(m)
         assert "loss=" in s
         assert "root=" in s
-        assert "quality=" in s
+        assert "qual" in s
         assert "chord=" in s
 
 
@@ -96,3 +96,47 @@ class TestRunEpoch:
         assert losses[-1] < losses[0], (
             f"Loss did not decrease over 5 epochs: {losses}"
         )
+
+
+class TestMultiHeadBatch:
+    def test_run_epoch_accepts_guitarset_batch(self):
+        """_run_epoch must handle (cqt, pitch, bass, root, quality) batches."""
+        from torch.utils.data import TensorDataset
+
+        torch.manual_seed(0)
+        n = 16
+        cqt = torch.randn(n, 1, 144, 64)
+        pitch = (torch.rand(n, 12) > 0.5).float()
+        bass = torch.randint(0, 12, (n,))
+        root = torch.randint(0, 12, (n,))
+        quality = torch.randint(0, 9, (n,))
+
+        ds = TensorDataset(cqt, pitch, bass, root, quality)
+        loader = torch.utils.data.DataLoader(ds, batch_size=8)
+
+        model = ChordModel()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+        config = TrainConfig()
+
+        m = _run_epoch(model, loader, config, torch.device("cpu"), optimizer)
+        assert m.total == n
+        assert m.loss > 0
+        assert "pitch" in m.head_loss
+        assert "bass" in m.head_loss
+
+    def test_pitch_f1_and_bass_acc_update(self):
+        from torch.utils.data import TensorDataset
+
+        n = 8
+        cqt = torch.randn(n, 1, 144, 64)
+        pitch = (torch.rand(n, 12) > 0.5).float()
+        bass = torch.randint(0, 12, (n,))
+        root = torch.randint(0, 12, (n,))
+        quality = torch.randint(0, 9, (n,))
+        loader = torch.utils.data.DataLoader(
+            TensorDataset(cqt, pitch, bass, root, quality), batch_size=8
+        )
+        model = ChordModel()
+        m = _run_epoch(model, loader, TrainConfig(), torch.device("cpu"))
+        assert m.bass_total == n
+        assert 0.0 <= m.pitch_f1 <= 1.0

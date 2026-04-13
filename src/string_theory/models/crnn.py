@@ -65,12 +65,22 @@ class CRNN(nn.Module):
 
 
 class ChordModel(nn.Module):
-    """Multi-task chord recognition model with separate root and quality heads."""
+    """Multi-task chord recognition model.
+
+    Heads:
+      - ``root``    — 12-class softmax over chord root
+      - ``quality`` — N-class softmax over chord quality
+      - ``pitch``   — 12 independent sigmoids over pitch-class presence
+      - ``bass``    — 12-class softmax over lowest-note pitch class
+
+    ``forward`` returns a dict of logits; consumers pick the heads they need.
+    """
 
     def __init__(
         self,
         n_roots: int = N_ROOTS,
         n_qualities: int = N_QUALITIES,
+        n_pitch_classes: int = 12,
         backbone: CRNN | None = None,
         **backbone_kwargs,
     ):
@@ -80,7 +90,14 @@ class ChordModel(nn.Module):
 
         self.root_head = nn.Linear(dim, n_roots)
         self.quality_head = nn.Linear(dim, n_qualities)
+        self.pitch_head = nn.Linear(dim, n_pitch_classes)
+        self.bass_head = nn.Linear(dim, n_pitch_classes)
 
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         embedding = self.backbone(x)
-        return self.root_head(embedding), self.quality_head(embedding)
+        return {
+            "root": self.root_head(embedding),
+            "quality": self.quality_head(embedding),
+            "pitch": self.pitch_head(embedding),
+            "bass": self.bass_head(embedding),
+        }

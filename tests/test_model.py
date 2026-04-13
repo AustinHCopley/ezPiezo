@@ -43,9 +43,11 @@ class TestChordModel:
 
     def test_output_shapes(self, model):
         x = torch.randn(4, 1, 144, 128)
-        root_logits, quality_logits = model(x)
-        assert root_logits.shape == (4, N_ROOTS)
-        assert quality_logits.shape == (4, N_QUALITIES)
+        out = model(x)
+        assert out["root"].shape == (4, N_ROOTS)
+        assert out["quality"].shape == (4, N_QUALITIES)
+        assert out["pitch"].shape == (4, 12)
+        assert out["bass"].shape == (4, 12)
 
     def test_param_count(self, model):
         total = sum(p.numel() for p in model.parameters())
@@ -53,9 +55,9 @@ class TestChordModel:
 
     def test_gradient_flow(self, model):
         x = torch.randn(2, 1, 144, 128)
-        root_logits, quality_logits = model(x)
+        out = model(x)
 
-        loss = root_logits.sum() + quality_logits.sum()
+        loss = sum(v.sum() for v in out.values())
         loss.backward()
 
         has_grad = [p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters()]
@@ -64,14 +66,14 @@ class TestChordModel:
     def test_eval_mode_deterministic(self, model):
         model.eval()
         x = torch.randn(2, 1, 144, 64)
-        r1, q1 = model(x)
-        r2, q2 = model(x)
-        assert torch.equal(r1, r2)
-        assert torch.equal(q1, q2)
+        o1 = model(x)
+        o2 = model(x)
+        for k in o1:
+            assert torch.equal(o1[k], o2[k])
 
     def test_custom_head_sizes(self):
         model = ChordModel(n_roots=7, n_qualities=3)
         x = torch.randn(2, 1, 144, 64)
-        r, q = model(x)
-        assert r.shape == (2, 7)
-        assert q.shape == (2, 3)
+        out = model(x)
+        assert out["root"].shape == (2, 7)
+        assert out["quality"].shape == (2, 3)
