@@ -5,7 +5,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from string_theory.data.dataset import GuitarSetDataset, guitarset_train_val_split
+from string_theory.data.dataset import (
+    BINS_PER_SEMITONE,
+    GuitarSetDataset,
+    guitarset_train_val_split,
+    pitch_shift_cqt,
+)
 from string_theory.data.guitarset import (
     ChordEvent,
     GuitarSetClip,
@@ -276,6 +281,77 @@ class TestGuitarSetDataset:
             include_no_chord=False,
         )
         assert len(filtered) < len(full)
+
+
+class TestPitchShiftHelper:
+    def test_zero_shift_is_identity(self):
+        cqt = np.random.randn(144, 64).astype(np.float32)
+        np.testing.assert_array_equal(pitch_shift_cqt(cqt, 0), cqt)
+
+    def test_positive_shift_moves_energy_up(self):
+        cqt = np.zeros((144, 10), dtype=np.float32)
+        cqt[10, :] = 1.0
+        shifted = pitch_shift_cqt(cqt, 3)
+        assert shifted[10 + 3 * BINS_PER_SEMITONE, 0] == 1.0
+        assert shifted[10, 0] == 0.0
+
+    def test_negative_shift_moves_energy_down(self):
+        cqt = np.zeros((144, 10), dtype=np.float32)
+        cqt[50, :] = 1.0
+        shifted = pitch_shift_cqt(cqt, -2)
+        assert shifted[50 - 2 * BINS_PER_SEMITONE, 0] == 1.0
+
+
+class TestPitchShiftAugmentation:
+    def test_shift_transposes_pitch_and_root(self, synthetic_clip, tmp_path):
+        # Force a fixed +5 semitone shift: A:maj (root=9) becomes D:maj (root=2).
+        ds = GuitarSetDataset(
+            [synthetic_clip], cache_dir=tmp_path / "c", window_frames=64, hop_frames=64,
+            augment=True, pitch_shift_range=(5, 5), seed=0,
+        )
+        _, pitch_mh, bass_pc, root, quality = ds[0]
+        assert ROOTS[root] == "D"
+        assert QUALITIES[quality] == "maj"  # quality unchanged
+        # A=9,C#=1,E=4 → +5 → D=2, F#=6, A=9
+        assert pitch_mh[2] == 1.0
+        assert pitch_mh[6] == 1.0
+        assert pitch_mh[9] == 1.0
+        assert bass_pc == (9 + 5) % 12  # D
+
+    def test_negative_shift(self, synthetic_clip, tmp_path):
+        ds = GuitarSetDataset(
+            [synthetic_clip], cache_dir=tmp_path / "c", window_frames=64, hop_frames=64,
+            augment=True, pitch_shift_range=(-3, -3), seed=0,
+        )
+        _, _, bass_pc, root, _ = ds[0]
+        assert root == (9 - 3) % 12  # A - 3 = Gb
+        assert bass_pc == (9 - 3) % 12
+
+    def test_no_chord_sentinel_preserved(self, synthetic_clip, tmp_path):
+        gapped = GuitarSetClip(
+            clip_id=synthetic_clip.clip_id,
+            audio_path=synthetic_clip.audio_path,
+            duration=synthetic_clip.duration,
+            chords=[],  # no chord annotations anywhere
+            notes=[],
+        )
+        ds = GuitarSetDataset(
+            [gapped], cache_dir=tmp_path / "c", window_frames=64, hop_frames=64,
+            augment=True, pitch_shift_range=(4, 4), seed=0, include_no_chord=True,
+        )
+        _, _, bass_pc, root, quality = ds[0]
+        # No notes in window → bass_pc stays -1; no chord → root/quality stay -1.
+        assert bass_pc == -1
+        assert root == -1
+        assert quality == -1
+
+    def test_augment_off_yields_unshifted(self, synthetic_clip, tmp_path):
+        ds = GuitarSetDataset(
+            [synthetic_clip], cache_dir=tmp_path / "c", window_frames=64, hop_frames=64,
+            augment=False, pitch_shift_range=(5, 5), seed=0,
+        )
+        _, _, _, root, _ = ds[0]
+        assert ROOTS[root] == "A"  # unshifted
 
 
 class TestGuitarSetSplit:

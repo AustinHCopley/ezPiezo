@@ -23,6 +23,24 @@ from .guitarset import (
 )
 from .vocab import N_ROOTS, NO_CHORD, parse_legacy_filename
 
+# 24 CQT bins per octave → 2 bins per semitone. A pitch shift in CQT space
+# is an exact roll along the frequency axis, which is why we can augment
+# without resynthesis.
+BINS_PER_SEMITONE = CQT_BINS_PER_OCTAVE // 12
+
+
+def pitch_shift_cqt(cqt: np.ndarray, n_semitones: int) -> np.ndarray:
+    """Shift a (n_bins, n_frames) CQT by ``n_semitones`` along the freq axis."""
+    shift = n_semitones * BINS_PER_SEMITONE
+    if shift == 0:
+        return cqt
+    out = np.zeros_like(cqt)
+    if shift > 0:
+        out[shift:, :] = cqt[:-shift, :]
+    else:
+        out[:shift, :] = cqt[-shift:, :]
+    return out
+
 
 class ChordDataset(Dataset):
     """PyTorch dataset that produces (cqt, root_idx, quality_idx) tuples.
@@ -89,15 +107,7 @@ class ChordDataset(Dataset):
         return np.pad(cqt, ((0, 0), (0, pad_width)), mode="constant")
 
     def _pitch_shift_cqt(self, cqt: np.ndarray, n_semitones: int) -> np.ndarray:
-        shift = n_semitones * self.bins_per_semitone
-        if shift == 0:
-            return cqt
-        shifted = np.zeros_like(cqt)
-        if shift > 0:
-            shifted[shift:, :] = cqt[:-shift, :]
-        else:
-            shifted[:shift, :] = cqt[-shift:, :]
-        return shifted
+        return pitch_shift_cqt(cqt, n_semitones)
 
 
 def build_samples_from_dir(data_dir: str | Path) -> list[tuple[Path, int, int]]:
@@ -152,12 +162,14 @@ class GuitarSetDataset(Dataset):
         augment: bool = False,
         include_no_chord: bool = True,
         seed: int = 0,
+        pitch_shift_range: tuple[int, int] = (-5, 7),
     ):
         self.clips = clips
         self.window_frames = window_frames
         self.hop_frames = hop_frames
         self.augment = augment
         self.cache_dir = cache_dir
+        self.pitch_shift_range = pitch_shift_range
         self.rng = np.random.default_rng(seed)
 
         if cache_dir is not None:
@@ -201,6 +213,18 @@ class GuitarSetDataset(Dataset):
 
         pitch_mh, bass_pc = pitch_classes_in_window(clip.notes, t_start, t_end)
         root, quality = chord_at(clip.chords, t_center)
+
+        if self.augment:
+            lo, hi = self.pitch_shift_range
+            shift = int(self.rng.integers(lo, hi + 1))
+            if shift != 0:
+                window = pitch_shift_cqt(window, shift)
+                pitch_mh = np.roll(pitch_mh, shift)
+                if bass_pc >= 0:
+                    bass_pc = (bass_pc + shift) % 12
+                if root >= 0:
+                    root = (root + shift) % N_ROOTS
+                # quality is transposition-invariant; leave it alone.
 
         cqt_tensor = torch.from_numpy(window).unsqueeze(0)
         pitch_tensor = torch.from_numpy(pitch_mh)
